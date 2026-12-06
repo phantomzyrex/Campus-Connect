@@ -1,0 +1,528 @@
+// CampusConnect PostgreSQL Schema (Prisma ORM)
+// Supports full-text search via PostgreSQL GIN indexes (see migration notes in docs/data-model.md)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  FACULTY
+  STUDENT
+}
+
+enum CourseType {
+  CORE
+  ELECTIVE
+  LAB
+}
+
+enum ExceptionType {
+  CANCEL
+  RESCHEDULE
+  SUBSTITUTE
+}
+
+enum AttendanceSessionStatus {
+  OPEN
+  CLOSED
+  EXPIRED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+  PENDING
+}
+
+enum CheckInMethod {
+  QR
+  CODE
+  MANUAL
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NoteStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+  TAKEN_DOWN
+}
+
+enum EventCategory {
+  TECHNICAL
+  CULTURAL
+  SPORTS
+  WORKSHOP
+  SEMINAR
+  CAREER
+}
+
+enum EventStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  LIVE
+  COMPLETED
+  CANCELLED
+  REJECTED
+}
+
+enum RegistrationStatus {
+  REGISTERED
+  WAITLISTED
+  CANCELLED
+  CHECKED_IN
+}
+
+enum Priority {
+  NORMAL
+  URGENT
+}
+
+model InstitutionSettings {
+  id                          String   @id @default("default")
+  name                        String   @default("Horizon Institute of Technology")
+  logoUrl                     String?
+  timezone                    String   @default("Asia/Kolkata")
+  attendanceThreshold         Int      @default(75)
+  excusedCountsAsPresent      Boolean  @default(true)
+  qrRotationSeconds           Int      @default(20)
+  studentNotesRequireApproval Boolean  @default(true)
+  maxUploadSizeMb             Int      @default(15)
+  updatedAt                   DateTime @updatedAt
+}
+
+model User {
+  id                 String   @id @default(cuid())
+  name               String
+  email              String   @unique
+  passwordHash       String
+  role               Role     @default(STUDENT)
+  isOrganizer        Boolean  @default(false)
+  mustChangePassword Boolean  @default(false)
+  isActive           Boolean  @default(true)
+  phone              String?
+  avatarUrl          String?
+  notificationPrefs  Json     @default("{}")
+  calendarToken      String   @unique
+  createdAt          DateTime @default(now())
+
+  studentProfile     StudentProfile?
+  facultyProfile     FacultyProfile?
+  devices            Device[]
+  sessions           UserSession[]
+  enrollments        Enrollment[]
+  assignments        CourseAssignment[]
+  timetableSlots     TimetableSlot[]
+  attendanceSessions AttendanceSession[]
+  attendanceRecords  AttendanceRecord[]
+  leaveRequests      LeaveRequest[]
+  uploadedNotes      Note[]
+  eventsCreated      Event[]
+  eventRegistrations EventRegistration[]
+  certificates       Certificate[]
+  announcements      Announcement[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+}
+
+model Department {
+  id        String           @id @default(cuid())
+  code      String           @unique
+  name      String
+  createdAt DateTime         @default(now())
+  programs  Program[]
+  courses   Course[]
+  faculty   FacultyProfile[]
+}
+
+model Program {
+  id           String           @id @default(cuid())
+  departmentId String
+  code         String           @unique
+  name         String
+  semesters    Int              @default(8)
+  department   Department       @relation(fields: [departmentId], references: [id])
+  sections     Section[]
+  students     StudentProfile[]
+}
+
+model Term {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  startDate DateTime
+  endDate   DateTime
+  isActive  Boolean   @default(false)
+  courses   Course[]
+}
+
+model Section {
+  id             String             @id @default(cuid())
+  programId      String
+  semester       Int
+  name           String             @unique
+  program        Program            @relation(fields: [programId], references: [id])
+  students       StudentProfile[]
+  enrollments    Enrollment[]
+  assignments    CourseAssignment[]
+  timetableSlots TimetableSlot[]
+  sessions       AttendanceSession[]
+}
+
+model StudentProfile {
+  id            String  @id @default(cuid())
+  userId        String  @unique
+  rollNo        String  @unique
+  programId     String
+  sectionId     String
+  admissionYear Int
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  program       Program @relation(fields: [programId], references: [id])
+  section       Section @relation(fields: [sectionId], references: [id])
+}
+
+model FacultyProfile {
+  id           String     @id @default(cuid())
+  userId       String     @unique
+  employeeId   String     @unique
+  departmentId String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id])
+}
+
+model Course {
+  id             String             @id @default(cuid())
+  termId         String
+  departmentId   String
+  code           String
+  name           String
+  credits        Int                @default(4)
+  type           CourseType         @default(CORE)
+  colorIndex     Int                @default(0)
+  term           Term               @relation(fields: [termId], references: [id])
+  department     Department         @relation(fields: [departmentId], references: [id])
+  enrollments    Enrollment[]
+  assignments    CourseAssignment[]
+  timetableSlots TimetableSlot[]
+  sessions       AttendanceSession[]
+  folders        NoteFolder[]
+  notes          Note[]
+
+  @@unique([termId, code])
+}
+
+model Room {
+  id             String              @id @default(cuid())
+  name           String              @unique
+  building       String
+  capacity       Int
+  lat            Float
+  lng            Float
+  radiusMeters   Int                 @default(120)
+  timetableSlots TimetableSlot[]
+  sessions       AttendanceSession[]
+  events         Event[]
+}
+
+model Enrollment {
+  id        String  @id @default(cuid())
+  studentId String
+  courseId  String
+  sectionId String
+  student   User    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course    Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section   Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId])
+  @@index([courseId, sectionId])
+}
+
+model CourseAssignment {
+  id        String  @id @default(cuid())
+  facultyId String
+  courseId  String
+  sectionId String
+  faculty   User    @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  course    Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section   Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, courseId, sectionId])
+}
+
+model TimetableSlot {
+  id           String               @id @default(cuid())
+  courseId     String
+  sectionId    String
+  facultyId    String
+  roomId       String
+  weekday      Int
+  startMinutes Int
+  endMinutes   Int
+  course       Course               @relation(fields: [courseId], references: [id])
+  section      Section              @relation(fields: [sectionId], references: [id])
+  faculty      User                 @relation(fields: [facultyId], references: [id])
+  room         Room                 @relation(fields: [roomId], references: [id])
+  exceptions   TimetableException[]
+
+  @@index([weekday, roomId])
+  @@index([weekday, facultyId])
+  @@index([weekday, sectionId])
+}
+
+model TimetableException {
+  id                  String        @id @default(cuid())
+  slotId              String
+  date                DateTime
+  type                ExceptionType
+  newRoomId           String?
+  newStartMinutes     Int?
+  newEndMinutes       Int?
+  substituteFacultyId String?
+  reason              String
+  slot                TimetableSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@unique([slotId, date])
+}
+
+model Holiday {
+  id           String   @id @default(cuid())
+  date         DateTime @unique
+  name         String
+  isWorkingDay Boolean  @default(false)
+}
+
+model AttendanceSession {
+  id                    String                  @id @default(cuid())
+  slotId                String?
+  courseId              String
+  sectionId             String
+  facultyId             String
+  roomId                String
+  date                  DateTime
+  startedAt             DateTime                @default(now())
+  closedAt              DateTime?
+  expiresAt             DateTime
+  status                AttendanceSessionStatus @default(OPEN)
+  mode                  CheckInMethod           @default(QR)
+  geofenceRequired      Boolean                 @default(false)
+  deviceBindingRequired Boolean                 @default(true)
+  rotationSeconds       Int                     @default(20)
+  lateAfterMinutes      Int                     @default(10)
+  secret                String
+  counter               Int                     @default(0)
+  course                Course                  @relation(fields: [courseId], references: [id])
+  section               Section                 @relation(fields: [sectionId], references: [id])
+  faculty               User                    @relation(fields: [facultyId], references: [id])
+  room                  Room                    @relation(fields: [roomId], references: [id])
+  records               AttendanceRecord[]
+
+  @@index([courseId, sectionId, date])
+}
+
+model AttendanceRecord {
+  id             String            @id @default(cuid())
+  sessionId      String
+  studentId      String
+  status         AttendanceStatus
+  method         CheckInMethod     @default(QR)
+  checkedInAt    DateTime?
+  deviceId       String?
+  deviceHash     String?
+  geoPassed      Boolean?
+  distanceMeters Float?
+  flags          Json              @default("[]")
+  editedById     String?
+  editReason     String?
+  ipPrefix       String?
+  session        AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student        User              @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, studentId])
+  @@index([studentId, status])
+}
+
+model LeaveRequest {
+  id             String      @id @default(cuid())
+  studentId      String
+  fromDate       DateTime
+  toDate         DateTime
+  reason         String
+  attachmentName String?
+  status         LeaveStatus @default(PENDING)
+  reviewerId     String?
+  reviewComment  String?
+  reviewedAt     DateTime?
+  createdAt      DateTime    @default(now())
+  student        User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model NoteFolder {
+  id        String @id @default(cuid())
+  courseId  String
+  title     String
+  sortOrder Int    @default(0)
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  notes     Note[]
+}
+
+model Note {
+  id                 String     @id @default(cuid())
+  courseId           String
+  folderId           String?
+  uploaderId         String
+  title              String
+  description        String     @default("")
+  tags               String[]
+  fileKey            String?
+  originalFilename   String?
+  mimeType           String?
+  sizeBytes          Int        @default(0)
+  externalUrl        String?
+  isPublicDepartment Boolean    @default(false)
+  status             NoteStatus @default(PUBLISHED)
+  moderationReason   String?
+  version            Int        @default(1)
+  downloads          Int        @default(0)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  course             Course     @relation(fields: [courseId], references: [id])
+  folder             NoteFolder? @relation(fields: [folderId], references: [id])
+  uploader           User       @relation(fields: [uploaderId], references: [id])
+}
+
+model Event {
+  id              String              @id @default(cuid())
+  creatorId       String
+  title           String
+  description     String
+  category        EventCategory
+  posterUrl       String?
+  venueRoomId     String?
+  venueText       String?
+  startsAt        DateTime
+  endsAt          DateTime
+  regOpensAt      DateTime
+  regClosesAt     DateTime
+  capacity        Int
+  registeredCount Int                 @default(0)
+  isPaid          Boolean             @default(false)
+  eligibility     Json                @default("{}")
+  customQuestions Json                @default("[]")
+  status          EventStatus         @default(PENDING_APPROVAL)
+  approverId      String?
+  approvalComment String?
+  createdAt       DateTime            @default(now())
+  creator         User                @relation(fields: [creatorId], references: [id])
+  venueRoom       Room?               @relation(fields: [venueRoomId], references: [id])
+  registrations   EventRegistration[]
+  certificates    Certificate[]
+}
+
+model EventRegistration {
+  id               String             @id @default(cuid())
+  eventId          String
+  userId           String
+  status           RegistrationStatus @default(REGISTERED)
+  answers          Json               @default("{}")
+  ticketCode       String             @unique
+  waitlistPosition Int?
+  checkedInAt      DateTime?
+  checkedInById    String?
+  createdAt        DateTime           @default(now())
+  event            Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+}
+
+model Certificate {
+  id            String   @id @default(cuid())
+  eventId       String
+  userId        String
+  certificateNo String   @unique
+  issuedAt      DateTime @default(now())
+  event         Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+}
+
+model Announcement {
+  id        String    @id @default(cuid())
+  authorId  String
+  title     String
+  body      String
+  target    Json
+  priority  Priority  @default(NORMAL)
+  pinned    Boolean   @default(false)
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+  author    User      @relation(fields: [authorId], references: [id])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  category  String
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model Device {
+  id              String   @id @default(cuid())
+  userId          String
+  fingerprintHash String
+  label           String
+  isPrimary       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fingerprintHash])
+}
+
+model UserSession {
+  id               String    @id @default(cuid())
+  userId           String
+  refreshTokenHash String
+  userAgent        String?
+  ip               String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+  actor     User?    @relation(fields: [actorId], references: [id])
+
+  @@index([entity, createdAt])
+}

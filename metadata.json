@@ -1,0 +1,6 @@
+{
+  "name": "CampusConnect",
+  "description": "Smart campus portal for timetables, rotating QR attendance, study notes, event tickets and check-in, announcements, leave management, and institutional analytics.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
